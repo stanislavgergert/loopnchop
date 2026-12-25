@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Loop &amp; Chop: online table tennis</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root { color-scheme: dark; --ink: #f4f1e6; --dim: #b9c3cb; --accent: #ffe45c; --panel: #142233; --line: #3b5268; --top: #ff8a3d; --back: #5cc8ff; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; min-height: 100vh; overflow: hidden; background: #10141f; color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+    #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: none; outline: none; user-select: none; touch-action: none; }
+    h1 { margin: 0; font-size: 48px; line-height: 1.1; letter-spacing: -1px; }
+    h2 { margin: 0; font-size: 20px; }
+    p { margin: 8px 0; }
+    .dim { color: var(--dim); }
+    button, input[type="text"] { font: inherit; min-height: 44px; padding: 8px 16px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+    button { cursor: pointer; font-weight: 600; }
+    button:hover { border-color: var(--accent); }
+    .primary { background: var(--accent); border-color: var(--accent); color: #1c1a05; }
+    .primary:hover { background: #fff0a0; }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    .row { display: flex; gap: 8px; margin: 8px 0 16px; }
+    .row input { flex: 1; min-width: 0; }
+
+    #start { position: fixed; inset: 0; overflow: auto; display: grid; align-content: safe center; padding: 24px clamp(24px, 7vw, 120px); background: linear-gradient(90deg, rgb(12 18 28 / .96) 420px, rgb(12 18 28 / .35)); }
+    .lobby { width: min(420px, 100%); }
+    #status { min-height: 48px; color: var(--accent); }
+    #host { width: 100%; }
+    #join-form { margin-top: 24px; }
+    #code { text-transform: uppercase; letter-spacing: 3px; }
+    #room-code { margin: 0; font: 700 44px/1.2 ui-monospace, Consolas, monospace; letter-spacing: 6px; color: var(--accent); }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 24px 0 0; padding-top: 16px; border-top: 1px solid var(--line); }
+    dt { font-weight: 600; }
+    dd { margin: 0; color: var(--dim); }
+    .top { color: var(--top); }
+    .back { color: var(--back); }
+
+    #hud { position: fixed; inset: 0; pointer-events: none; }
+    #score { position: absolute; top: 16px; left: 16px; border-collapse: collapse; background: rgb(12 18 28 / .85); border-radius: 6px; font-variant-numeric: tabular-nums; }
+    #score th, #score td { padding: 4px 12px; text-align: right; }
+    #score thead th { font-size: 13px; font-weight: 400; color: var(--dim); }
+    #score tbody th { text-align: left; min-width: 120px; }
+    #score .points { font-size: 24px; font-weight: 700; color: var(--accent); }
+    .serve { font-size: 13px; font-weight: 400; color: var(--dim); }
+    #message { position: absolute; top: 16px; right: 16px; max-width: 40vw; padding: 12px 20px; border-radius: 6px; background: rgb(12 18 28 / .85); }
+    #message-title { font-size: 28px; font-weight: 700; line-height: 1.2; margin: 0; }
+    #message-detail { margin: 0; color: var(--dim); }
+    #result { position: absolute; left: 50%; bottom: 32px; transform: translateX(-50%); padding: 16px 24px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); text-align: center; pointer-events: auto; }
+    #result .row { justify-content: center; margin-bottom: 0; }
+    dialog { width: min(400px, 100vw - 24px); border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); padding: 24px; }
+    dialog::backdrop { background: rgb(5 8 18 / .6); }
+    dialog .row button { flex: 1; }
+  </style>
+  <script async src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"
+    integrity="sha384-x0YgkOr/3UOZP2CRDxGW9e0Q+2Qjyr3uJrm4xU32Y7ZCNAo7Cc7bjhrZMi/dwczu" crossorigin="anonymous"></script>
+  <script type="module" src="./src/main.js"></script>
+</head>
+<body>
+  <canvas id="game" tabindex="-1" aria-label="Table tennis table"></canvas>
+
+  <main id="start">
+    <div class="lobby">
+      <h1>Loop &amp; Chop</h1>
+      <p class="dim">Online table tennis for two. Best of <span id="games-to-win">7</span> games to 11.</p>
+      <p id="status" role="status"></p>
+
+      <div id="home">
+        <button id="host" class="primary" type="button">Host a game</button>
+        <form id="join-form">
+          <label for="code">Room code from your friend</label>
+          <div class="row">
+            <input id="code" type="text" required autocomplete="off" autocapitalize="characters" spellcheck="false">
+            <button id="join" type="submit">Join</button>
+          </div>
+        </form>
+      </div>
+
+      <div id="wait" hidden>
+        <div id="room" hidden>
+          <p>Room code</p>
+          <p id="room-code"></p>
+          <label for="invite">Invite link</label>
+          <div class="row">
+            <input id="invite" type="text" readonly>
+            <button id="copy" type="button">Copy link</button>
+          </div>
+        </div>
+        <button id="cancel" type="button">Cancel</button>
+      </div>
+
+      <dl aria-label="Controls">
+        <dt>A D</dt><dd>Move left and right</dd>
+        <dt>W S</dt><dd>Move to the table and away from it</dd>
+        <dt>Mouse</dt><dd>Aim at the far half of the table</dd>
+        <dt class="top">Left button</dt><dd>Hold to load topspin, release to swing</dd>
+        <dt class="back">Right button</dt><dd>Hold to load backspin, release to swing</dd>
+        <dt>Escape</dt><dd>Menu</dd>
+      </dl>
+      <p class="dim">Swing when the ball is next to you, after it bounced. Answer a chop with a well loaded topspin or push it back with backspin, or it drops into the net. The dashed line is the shortest ball you can play.</p>
+    </div>
+  </main>
+
+  <div id="hud" hidden>
+    <table id="score">
+      <thead><tr><th></th><th>Games</th><th>Points</th></tr></thead>
+      <tbody>
+        <tr><th>You <span id="own-serve" class="serve" hidden>serving</span></th><td id="own-games">0</td><td id="own-points" class="points">0</td></tr>
+        <tr><th>Friend <span id="other-serve" class="serve" hidden>serving</span></th><td id="other-games">0</td><td id="other-points" class="points">0</td></tr>
+      </tbody>
+    </table>
+    <div id="message" role="status">
+      <p id="message-title"></p>
+      <p id="message-detail"></p>
+    </div>
+    <section id="result" aria-label="Match result" hidden>
+      <p id="waiting" class="dim">Waiting for host to start a rematch</p>
+      <div class="row">
+        <button id="rematch" class="primary" type="button">Rematch</button>
+        <button id="result-leave" type="button">Leave</button>
+      </div>
+    </section>
+  </div>
+
+  <dialog id="menu" aria-labelledby="menu-title">
+    <h2 id="menu-title">Menu</h2>
+    <p class="dim">The match keeps running.</p>
+    <div class="row">
+      <button id="resume" class="primary" type="button" autofocus>Resume</button>
+      <button id="leave" type="button">Leave the match</button>
+    </div>
+    <label><input id="mute" type="checkbox"> Mute sound</label>
+  </dialog>
+</body>
+</html>
