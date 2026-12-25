@@ -1,5 +1,5 @@
 // Draws a match on a 2D canvas, seen from behind the own player. All drawing uses local coordinates (see sim.js).
-import { BOX, NET, R, TABLE, handBall, predictBounce, shortest, sideOf, spread, topspin } from './sim.js';
+import { BOX, HIP, NET, R, TABLE, handBall, jamOf, predictBounce, shortest, sideOf, spread, topspin } from './sim.js';
 
 const TOP = TABLE.z;
 const PITCH = 0.62; // rad, how far the camera looks down
@@ -13,6 +13,9 @@ const SKIN = '#d9a27c', DARK = '#1b2230';
 
 const approach = (from, to, amount) => from + (to - from) * amount;
 const spinColor = (spin) => (Math.abs(spin) < 130 ? FLAT : spin > 0 ? TOPSPIN : BACKSPIN);
+
+// One backhand in ten is played behind the back, for show. Both screens pick the same ones.
+export const isTrick = (seq) => (Math.imul(seq, 2654435761) >>> 0) % 10 === 0;
 
 function strokeName(spin) {
   const word = spin > 0 ? 'topspin' : 'chop', size = Math.abs(spin);
@@ -29,7 +32,7 @@ export function createRenderer(canvas) {
   }));
   let width = 1, height = 1, f = 1;
   let trail = [], labels = [], offset = { x: 0, y: 0, z: 0 }, shown = null, landing = null, landingSeq = -1;
-  let bodies = [0, 1].map(() => ({ x: 0, y: 0, stride: 0, hand: null, follow: 0, kind: 1 }));
+  let bodies = [0, 1].map(() => ({ x: 0, y: 0, stride: 0, hand: null, follow: 0, kind: 1, style: 'forehand', bend: 0 }));
 
   function resize() {
     const w = Math.round(canvas.clientWidth * devicePixelRatio), h = Math.round(canvas.clientHeight * devicePixelRatio);
@@ -144,39 +147,63 @@ export function createRenderer(canvas) {
   }
 
   // forward is -1 for the own player (looks at the net from this side) and 1 for the other one.
-  function drawPlayer(p, body, forward, shirt, ball, dt) {
+  function drawPlayer(p, body, forward, shirt, ball, seq, dt) {
     const { x, y } = p;
     const moved = Math.hypot(x - body.x, y - body.y);
     body.stride += Math.min(moved, 0.2) * 9;
     Object.assign(body, { x, y });
     const step = Math.sin(body.stride) * 0.12, right = -forward;
 
-    // The racket: loading, following through, or ready.
-    const reach = ball ? Math.max(-0.75, Math.min(0.75, ball.x - x)) : right * 0.4;
-    const hand = Math.abs(reach) < 0.2 ? right * 0.3 : reach;
-    let to = [x + right * 0.3, y + forward * 0.38, 1.02];
-    if (body.follow > 0) to = body.kind > 0 ? [x + body.side * 0.1, y + forward * 0.5, 1.5] : [x + body.side * 0.3, y + forward * 0.6, 0.85];
-    else if (p.toss) to = [x + right * 0.45, y - forward * 0.05, 1.15];
-    else if (p.kind) to = p.kind > 0 ? [x + hand, y - forward * 0.25, 0.92 - 0.3 * p.charge] : [x + hand * 0.8, y + forward * 0.1, 1.25 + 0.3 * p.charge];
+    // The racket stays in the right hand. A ball left of the hip is a backhand, now and then behind the back.
+    if (ball && body.follow <= 0) {
+      const away = Math.abs(ball.vy) > 0.3 ? (ball.vx / ball.vy) * (y + forward * 0.4 - ball.y) : 0;
+      const at = ball.x + Math.max(-1, Math.min(1, away)); // where the ball will pass
+      body.style = (at - x) * right > HIP ? 'forehand' : isTrick(seq) ? 'trick' : 'backhand';
+    } else if (!ball && body.follow <= 0) body.style = 'forehand';
+    const up = p.kind > 0 || (body.follow > 0 && body.kind > 0);
+    const at = (across, ahead, z) => [x + right * across, y + forward * ahead, z];
+    let to = at(0.3, 0.38, 1.02);
+    if (body.follow > 0) {
+      to = {
+        forehand: up ? at(0.05, 0.5, 1.5) : at(0.3, 0.6, 0.85),
+        backhand: up ? at(-0.1, 0.65, 1.42) : at(-0.35, 0.65, 0.85),
+        trick: at(-0.5, -0.12, 1.15),
+      }[body.style];
+    } else if (p.toss) to = at(0.45, -0.05, 1.15);
+    else if (p.kind) {
+      to = {
+        forehand: up ? at(0.55, -0.25, 0.92 - 0.3 * p.charge) : at(0.45, 0.1, 1.25 + 0.3 * p.charge),
+        backhand: up ? at(-0.34, 0.3, 0.95 - 0.15 * p.charge) : at(-0.36, 0.28, 1.2 + 0.2 * p.charge),
+        trick: at(-0.38, -0.3, 0.95),
+      }[body.style];
+    }
     body.follow -= dt;
     const speed = 1 - Math.exp(-dt * (body.follow > 0 ? 22 : 14));
     body.hand = (body.hand ?? to).map((n, i) => approach(n, to[i], speed));
     const racket = body.hand;
+    // Lean in over the table for a short ball.
+    const far = Math.max(0, (racket[1] - y) * forward - 0.65);
+    body.bend = approach(body.bend, Math.min(0.6, far * 0.8), 1 - Math.exp(-dt * 18));
 
     ctx.globalAlpha = 0.35;
     ring(x, y, 0, 0.3);
     ctx.fillStyle = '#000';
     ctx.fill();
     ctx.globalAlpha = 1;
-    const lean = forward * 0.12;
+    const lean = forward * (0.12 + body.bend), low = body.bend * 0.35;
     for (const s of [-1, 1]) {
       const foot = [x + s * 0.2, y + s * step, 0.05], knee = [x + s * 0.2, y + forward * 0.12 + s * step * 0.5, 0.45];
       limb(knee, foot, 0.09, SKIN);
       limb([x + s * 0.09, y, 0.84], knee, 0.15, DARK);
       limb(foot, [foot[0], foot[1] + forward * 0.1, 0.04], 0.09, '#f4f4f0');
     }
-    const shoulder = [x + Math.sign(racket[0] - x || right) * 0.18, y + lean, 1.32];
-    const elbow = [approach(shoulder[0], racket[0], 0.5), approach(shoulder[1], racket[1], 0.4), Math.min(shoulder[2], racket[2]) - 0.08];
+    const trick = body.style === 'trick';
+    const shoulder = [x + right * 0.18, y + lean, 1.32 - low];
+    const elbow = [
+      approach(shoulder[0], racket[0], 0.45) + (trick ? right * 0.2 : 0),
+      approach(shoulder[1], racket[1], 0.45) + forward * (trick ? -0.12 : body.style === 'backhand' ? 0.12 : 0),
+      Math.min(shoulder[2], racket[2]) - 0.08,
+    ];
     const arm = () => {
       limb(shoulder, elbow, 0.09, shirt);
       limb(elbow, racket, 0.065, SKIN);
@@ -185,17 +212,16 @@ export function createRenderer(canvas) {
       dot(tip, 0.085, forward < 0 ? '#c8262c' : '#23262e');
       dot(tip, 0.07, forward < 0 ? '#e0383c' : '#343a46');
     };
-    const other = 2 * x - shoulder[0];
-    if (forward < 0) arm(); // the own arm is in front of the body, so behind it from here
-    limb([other, y + lean, 1.32], [other + (other - x) * 0.5, y + forward * 0.3, 1.02], 0.075, SKIN);
-    limb([x, y, 0.92], [x, y + lean, 1.24], 0.36, shirt);
+    const armBehind = (forward < 0) !== trick; // seen from the camera
+    if (armBehind) arm();
+    limb([x - right * 0.18, y + lean, 1.32 - low], [x - right * 0.27, y + lean + forward * 0.18, 1.02 - low * 0.5], 0.075, SKIN);
+    limb([x, y, 0.92], [x, y + lean, 1.24 - low], 0.36, shirt);
     limb([x - 0.07, y, 0.86], [x + 0.07, y, 0.86], 0.22, DARK);
-    dot([x, y + lean * 1.3, 1.56], 0.115, SKIN);
-    dot([x, y + lean * 1.3 - forward * 0.03, 1.6], 0.115, forward < 0 ? '#3b2a20' : '#23201f');
-    if (forward > 0) {
-      dot([x, y + lean * 1.3 + 0.05, 1.54], 0.095, SKIN);
-      arm();
-    }
+    const head = y + lean * 1.3;
+    dot([x, head, 1.56 - low], 0.115, SKIN);
+    dot([x, head - forward * 0.03, 1.6 - low], 0.115, forward < 0 ? '#3b2a20' : '#23201f');
+    if (forward > 0) dot([x, head + 0.05, 1.54 - low], 0.095, SKIN);
+    if (!armBehind) arm();
   }
 
   function drawShadow(b) {
@@ -297,9 +323,9 @@ export function createRenderer(canvas) {
       if (e.type !== 'stroke') continue;
       const at = local(e), body = bodies[e.player];
       if (shown) offset = { x: shown.x - at.x, y: shown.y - at.y, z: shown.z - at.z };
-      labels.push({ x: at.x, y: at.y, z: at.z, text: strokeName(e.spin), color: spinColor(e.spin), age: 0 });
-      const owner = m.players[e.player], px = owner.x * (e.player === m.me ? 1 : -1);
-      Object.assign(body, { follow: 0.28, kind: Math.sign(e.spin), side: Math.sign(at.x - px) || 1, hand: [at.x, at.y, at.z - 0.08] });
+      const jammed = !e.serve && jamOf(m.players[e.player], e, sideOf(e.player)) > 0.5;
+      labels.push({ x: at.x, y: at.y, z: at.z, text: strokeName(e.spin) + (jammed ? ', jammed' : ''), color: spinColor(e.spin), age: 0 });
+      Object.assign(body, { follow: 0.28, kind: Math.sign(e.spin), hand: [at.x, at.y, at.z - 0.08] });
     }
     if (ball) { // the other player's stroke arrives a little late; slide to the true place instead of jumping
       const fade = Math.exp(-dt * 16);
@@ -322,7 +348,7 @@ export function createRenderer(canvas) {
     const layer = !ball ? '' : ball.y < far.y ? 'behind' : low || ball.y < -TABLE.halfL ? 'beyond' : ball.y < 0 ? 'far' : 'near';
     if (layer === 'behind') paintBall();
     const target = m.flight && !m.flight.dead ? ball : null;
-    drawPlayer(far, bodies[1 - m.me], 1, SHIRTS[1 - m.me], !mine && target, dt);
+    drawPlayer(far, bodies[1 - m.me], 1, SHIRTS[1 - m.me], !mine && target, m.state.seq, dt);
     if (layer === 'beyond') paintBall();
     drawTable();
     if (landing && !m.flight?.there) {
@@ -334,7 +360,7 @@ export function createRenderer(canvas) {
     if (aim) drawAim(m, aim, own, mine);
     if (layer === 'far') paintBall();
     drawNet();
-    drawPlayer(own, bodies[m.me], -1, SHIRTS[m.me], mine && target, dt);
+    drawPlayer(own, bodies[m.me], -1, SHIRTS[m.me], mine && target, m.state.seq, dt);
     if (layer === 'near') paintBall(); // always visible, even in front of the own player
     drawLabels(dt);
   }
@@ -345,7 +371,7 @@ export function createRenderer(canvas) {
     shown = landing = null;
     landingSeq = -1;
     offset = { x: 0, y: 0, z: 0 };
-    bodies = bodies.map(() => ({ x: 0, y: 0, stride: 0, hand: null, follow: 0, kind: 1 }));
+    bodies = bodies.map(() => ({ x: 0, y: 0, stride: 0, hand: null, follow: 0, kind: 1, style: 'forehand', bend: 0 }));
   }
 
   return { draw, toTable, reset };

@@ -9,7 +9,7 @@ export const TIME_SCALE = 0.6; // the ball's clock; a real rally is too fast for
 export const TABLE = { halfW: 0.7625, halfL: 1.37, z: 0.76 };
 export const NET = { halfW: 0.915, top: 0.9125 };
 export const R = 0.02;
-export const BOX = { x: 1.7, near: 1.65, far: 3.4 }; // where a player may stand, local
+export const BOX = { x: 1.7, near: 1.55, far: 3.4 }; // where a player may stand, local
 const SERVE_X = 0.7; // from further out, a serve down the line would miss the own side
 export const TOSS_TIME = 0.45;
 
@@ -27,6 +27,8 @@ const KICK_UP = 0.4, KICK_DOWN = 0.52; // rad, how far unanswered heavy topspin 
 const CHARGE_TIME = 0.9;
 const SWING_TIME = 0.22;
 const RECOVERY = 0.3;
+export const HIP = 0.12; // m right of the player's middle
+const JAM_ERROR = 0.75; // m, how much too long a stroke from the hip can go
 const POINT_PAUSE = 2;
 const GAME_PAUSE = 4;
 const GAME_POINTS = 11;
@@ -165,7 +167,7 @@ function scatter(target, radius, random) {
 }
 
 // kind is 1 for topspin and -1 for backspin; aim is local: x, and y as distance behind the net.
-export function strike(ball, side, { kind, charge, aim, stretch = 0 }, random = Math.random) {
+export function strike(ball, side, { kind, charge, aim, stretch = 0, jam = 0 }, random = Math.random) {
   const pace = Math.hypot(ball.vx, ball.vy);
   const incoming = topspin(ball);
   const heavy = clamp(incoming / HEAVY, -1, 1);
@@ -177,6 +179,7 @@ export function strike(ball, side, { kind, charge, aim, stretch = 0 }, random = 
 
   const wanted = { x: aim.x, y: Math.max(aim.y, shortest(ball, side, kind)) };
   const landing = scatter(wanted, spread(charge, stretch), random);
+  landing.y += random() * jam * JAM_ERROR;
   const target = { x: landing.x * side, y: -Math.max(0.05, landing.y) * side };
 
   const smash = clamp((ball.z - NET.top - 0.15) / 0.35, 0, 1);
@@ -190,8 +193,9 @@ export function strike(ball, side, { kind, charge, aim, stretch = 0 }, random = 
 
 // A serve bounces on the own side first. Of all launches that land on the target, take the flattest legal one.
 export function serve(from, side, { kind, charge, aim }, random = Math.random) {
-  const landing = scatter({ x: aim.x, y: Math.max(aim.y, 0.2) }, spread(charge), random);
-  const target = { x: landing.x * side, y: -Math.max(0.1, landing.y) * side };
+  const least = kind > 0 ? 0.3 : 0.2; // no legal serve lands shorter, topspin runs on
+  const landing = scatter({ x: aim.x, y: Math.max(aim.y, least) }, spread(charge), random);
+  const target = { x: landing.x * side, y: -Math.max(least, landing.y) * side };
   const distance = Math.hypot(target.x - from.x, target.y - from.y);
   const dirX = (target.x - from.x) / distance, dirY = (target.y - from.y) / distance;
   const spin = kind * (40 + charge * 460);
@@ -300,14 +304,23 @@ function nextServe(m) {
 
 // Where the server holds the ball, world coordinates.
 export function handBall(p, side) {
-  return { x: clamp(p.x, -SERVE_X, SERVE_X) * side, y: (p.y - 0.25) * side, z: 1 + 1.2 * p.toss * (1 - p.toss) };
+  return { x: clamp(p.x, -SERVE_X, SERVE_X) * side, y: Math.max(TABLE.halfL + 0.05, p.y - 0.25) * side, z: 1 + 1.2 * p.toss * (1 - p.toss) };
 }
 
 // How well the player stands to the ball: 0 is comfortable, 1 is full stretch, null is out of reach.
 export function stretchTo(p, ball, side) {
   const dx = Math.abs(ball.x * side - p.x), ahead = p.y - ball.y * side;
-  if (dx > 0.9 || ahead < -0.25 || ahead > 1 || ball.z < 0.35 || ball.z > 2) return null;
-  return clamp(Math.hypot(Math.max(0, dx - 0.5) / 0.4, Math.max(0, Math.abs(ahead - 0.4) - 0.3) / 0.3), 0, 1);
+  // Right at the table a player can lean in over it, all the way to the net, but only for a slow ball.
+  const lean = 0.55 * clamp((2 - p.y) / 0.35, 0, 1) * clamp((4.5 - Math.hypot(ball.vx, ball.vy)) / 1.5, 0, 1);
+  if (dx > 0.85 || ahead < -0.25 || ahead > 1 + lean || ball.z < 0.35 || ball.z > 2) return null;
+  const forward = Math.max(0, 0.1 - ahead, ahead - 0.7 - lean);
+  return clamp(Math.hypot(Math.max(0, dx - 0.5) / 0.35, forward / 0.3), 0, 1);
+}
+
+// The weak spot of a right-hander: at the right hip neither forehand nor backhand has room. 1 is dead on it.
+export function jamOf(p, ball, side) {
+  const dx = ball.x * side - p.x, ahead = p.y - ball.y * side;
+  return clamp(1.35 - Math.abs(dx - HIP) / 0.2, 0, 1) * clamp((1 - ahead) / 0.3, 0, 1);
 }
 
 function movePlayer(p, input) {
@@ -374,7 +387,7 @@ export function tick(m, input, random = Math.random) {
     if (mine && m.state.phase === 'rally' && p.swing > 0 && f.there === 1) {
       const stretch = stretchTo(p, f.ball, side);
       if (stretch !== null) {
-        const ball = strike(f.ball, side, { kind: p.kind, charge: p.charge, aim, stretch }, random);
+        const ball = strike(f.ball, side, { kind: p.kind, charge: p.charge, aim, stretch, jam: jamOf(p, f.ball, side) }, random);
         endStroke(p);
         return commit(m, { ball, serve: false, owner: 1 - me });
       }

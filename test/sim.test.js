@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BOX, DT, R, TABLE, addPoint, adopt, createMatch, judge, outgoing, parsePacket, rematch, serve, serverOf, shortest, sideOf, stepBall, strike, stretchTo, tick, topspin,
+  BOX, DT, HIP, R, TABLE, TIME_SCALE, addPoint, adopt, createMatch, jamOf, judge, outgoing, parsePacket, rematch, serve, serverOf, shortest, sideOf, stepBall, strike, stretchTo, tick, topspin,
 } from '../src/sim.js';
+import { isTrick } from '../src/render.js';
 
 const exact = () => 0; // no scatter
 const seeded = (seed) => () => {
@@ -94,6 +95,66 @@ test('a long fast ball cannot be answered with a short one', () => {
   assert.ok(shortest(incoming(9, 0), 1, 1) > shortest(incoming(9, 0), 1, -1));
 });
 
+// How long player 1 can hit the ball, standing at the table with the ball 40 cm to the right. Wall time, seconds.
+function windowAtTable(ball, isServe) {
+  const f = { ball: { ...ball }, hitter: 0, serve: isServe, own: 0, there: 0, netted: false };
+  let time = 0, best = 1, x = null;
+  for (let i = 0; i < 4000; i++) {
+    const touch = stepBall(f.ball);
+    if (touch && judge(f, touch)) break;
+    if (f.there !== 1) continue;
+    x ??= -f.ball.x - 0.4;
+    const stretch = stretchTo({ x, y: BOX.near }, f.ball, -1);
+    if (stretch === null) continue;
+    time += 0.0025 / TIME_SCALE;
+    best = Math.min(best, stretch);
+  }
+  return { time, best };
+}
+
+test('every short serve and short chop can be reached from the table', () => {
+  const check = (ball, isServe, name) => {
+    const { time, best } = windowAtTable(ball, isServe);
+    assert.ok(time > 0.3 && best < 0.65, `${name}: ${time.toFixed(2)} s, stretch ${best.toFixed(2)}`);
+  };
+  for (const charge of [0, 0.3, 0.6, 1]) {
+    for (const x of [-0.6, 0, 0.6]) {
+      for (const y of [0, 0.1, 0.2, 0.4, 0.7]) {
+        for (const kind of [1, -1]) check(serve({ x: 0, y: 1.5, z: 1 }, 1, { kind, charge, aim: { x, y } }, exact), true, `serve ${kind} ${charge} ${x} ${y}`);
+        check(strike(incoming(2, -100, { y: 1.3, z: 0.95 }), 1, { kind: -1, charge, aim: { x, y } }, exact), false, `chop ${charge} ${x} ${y}`);
+      }
+    }
+  }
+});
+
+test('a fast ball cannot be reached far over the table, and nothing from far behind it', () => {
+  const at = { x: 0.4, y: 0.3, z: 1, vx: 0, vz: 0 };
+  assert.notEqual(stretchTo({ x: 0, y: BOX.near }, { ...at, vy: 1 }, 1), null);
+  assert.equal(stretchTo({ x: 0, y: BOX.near }, { ...at, vy: 8 }, 1), null);
+  assert.equal(stretchTo({ x: 0, y: 2.4 }, { ...at, vy: 1 }, 1), null);
+});
+
+test('a ball into the right hip flies out much more often', () => {
+  const random = seeded(3);
+  const outs = (dx) => {
+    let n = 0;
+    for (let i = 0; i < 400; i++) {
+      const ball = incoming(5, 200, { x: dx, y: 1.8 }), p = { x: 0, y: 2.2 };
+      const stroke = { kind: 1, charge: 0.5, aim: { x: 0, y: 1 }, stretch: stretchTo(p, ball, 1), jam: jamOf(p, ball, 1) };
+      n += follow(strike(ball, 1, stroke, random)).end.why !== 'missed';
+    }
+    return n / 400;
+  };
+  const [backhand, hip, forehand] = [outs(-0.4), outs(HIP), outs(0.45)];
+  assert.ok(backhand < 0.05 && forehand < 0.05, `${backhand} ${forehand}`);
+  assert.ok(hip > 0.35 && hip < 0.7, `${hip}`);
+});
+
+test('about one backhand in ten goes behind the back', () => {
+  const tricks = Array.from({ length: 2000 }, (_, seq) => isTrick(seq)).filter(Boolean).length;
+  assert.ok(tricks > 160 && tricks < 240, `${tricks}`);
+});
+
 test('serves bounce on both sides and stay low', () => {
   for (const side of [1, -1]) {
     for (const x of [-0.7, 0, 0.7]) {
@@ -104,6 +165,15 @@ test('serves bounce on both sides and stay low', () => {
         assert.ok(Math.hypot(bounce.x - x * side, bounce.y + y * side) < 0.1);
       }
     }
+  }
+});
+
+test('a serve aimed well inside the table is never a fault', () => {
+  const random = seeded(5);
+  for (let i = 0; i < 600; i++) {
+    const stroke = { kind: i % 2 ? 1 : -1, charge: random(), aim: { x: random() - 0.5, y: random() } };
+    const { bounce, end } = follow(serve({ x: random() * 1.4 - 0.7, y: 1.5, z: 1 }, 1, stroke, random), 0, true);
+    assert.ok(bounce, JSON.stringify({ stroke, end }));
   }
 });
 
@@ -165,7 +235,7 @@ function bot(random) {
       const touch = stepBall(f.ball);
       if (touch && judge(f, touch)) break;
     }
-    const dx = f.ball.x * side - 0.3 - p.x, dy = f.ball.y * side + 0.4 - p.y;
+    const dx = f.ball.x * side - 0.42 - p.x, dy = f.ball.y * side + 0.4 - p.y;
     input.mx = Math.abs(dx) > 0.06 ? Math.sign(dx) : 0;
     input.my = Math.abs(dy) > 0.06 ? Math.sign(dy) : 0;
     const stretch = flight.there === 1 ? stretchTo(p, flight.ball, side) : null;

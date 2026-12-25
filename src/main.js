@@ -4,7 +4,7 @@ import { createRenderer } from './render.js';
 import { DT, GAMES_TO_WIN, TABLE, TOSS_TIME, adopt, createMatch, outgoing, parsePacket, rematch, serverOf, tick } from './sim.js';
 
 const PROTOCOL = {
-  version: 1, // raise it whenever the packets or the physics change
+  version: 2, // raise it whenever the packets or the physics change
   prefix: 'loop-and-chop-',
   parsePick: (d) => (typeof d?.pick === 'object' && d.pick !== null ? {} : null), // nothing to pick in this game
   parseInput: parsePacket,
