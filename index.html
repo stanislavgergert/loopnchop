@@ -15,9 +15,10 @@
     h2 { margin: 0; font-size: 20px; }
     p { margin: 8px 0; }
     .dim { color: var(--dim); }
-    button, input[type="text"] { font: inherit; min-height: 44px; padding: 8px 16px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
-    button { cursor: pointer; font-weight: 600; }
-    button:hover { border-color: var(--accent); }
+    button, .button, input[type="text"] { font: inherit; min-height: 44px; padding: 8px 16px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+    button, .button { cursor: pointer; font-weight: 600; }
+    .button { display: inline-block; text-decoration: none; }
+    button:hover, .button:hover { border-color: var(--accent); }
     .primary { background: var(--accent); border-color: var(--accent); color: #1c1a05; }
     .primary:hover { background: #fff0a0; }
     :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
@@ -51,7 +52,8 @@
     #result .row { justify-content: center; margin-bottom: 0; }
     dialog { width: min(400px, 100vw - 24px); border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); padding: 24px; }
     dialog::backdrop { background: rgb(5 8 18 / .6); }
-    dialog .row button { flex: 1; }
+    dialog .row { flex-wrap: wrap; }
+    dialog .row > * { flex: 1; text-align: center; white-space: nowrap; }
   </style>
   <script async src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"
     integrity="sha384-x0YgkOr/3UOZP2CRDxGW9e0Q+2Qjyr3uJrm4xU32Y7ZCNAo7Cc7bjhrZMi/dwczu" crossorigin="anonymous"></script>
@@ -99,6 +101,7 @@
         <dt>Escape</dt><dd>Menu</dd>
       </dl>
       <p class="dim">Swing when the ball is next to you, after it bounced. Answer a chop with a well loaded topspin or push it back with backspin, or it drops into the net. Go right up to the table for short balls. Keep the ball away from your right hip, there you have no room and it flies long. The dashed line is the shortest ball you can play.</p>
+      <a class="button" href="/">Main menu</a>
     </div>
   </main>
 
@@ -129,6 +132,7 @@
     <div class="row">
       <button id="resume" class="primary" type="button" autofocus>Resume</button>
       <button id="leave" type="button">Leave the match</button>
+      <a class="button" href="/">Main menu</a>
     </div>
     <label><input id="mute" type="checkbox"> Mute sound</label>
   </dialog>
