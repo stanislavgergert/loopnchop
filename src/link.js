@@ -7,6 +7,7 @@ const CODE_LENGTH = 6;
 const CONNECT_TIMEOUT = 15000;
 const PICK_TIMEOUT = 5000;
 const SILENCE_TIMEOUT = 5000;
+const RECONNECT_AFTER = 1000;
 const MAX_BACKLOG = 64 * 1024; // bytes; a slow line gets fewer snapshots, not older ones
 
 const NO_PEERJS = 'The online part did not load. Check your connection or ad blocker, then reload the page.';
@@ -61,6 +62,7 @@ export function host(protocol, { onCode, onJoin, onPick, onInput, onLeave, onNot
   const s = createSession(onError);
   let guest = null;
   let retries = 5;
+  let opened = false;
 
   function welcome(conn) {
     const outdated = conn.metadata?.version !== protocol.version;
@@ -89,22 +91,28 @@ export function host(protocol, { onCode, onJoin, onPick, onInput, onLeave, onNot
     const code = newCode();
     const peer = s.peer = new Peer(protocol.prefix + code);
     peer.on('open', () => {
-      if (s.closed) return;
+      if (s.closed || guest) return;
+      opened = true;
       s.stopTimeout();
       onCode(code);
     });
     peer.on('connection', (conn) => conn.on('open', () => {
       if (!s.closed) welcome(conn);
     }));
+    // A phone cuts the line to the room server while its owner is in another app, sending the link.
+    peer.on('disconnected', () => {
+      if (!opened || guest || s.closed) return;
+      onNotice('Lost the room server. Reconnecting…');
+      setTimeout(() => { if (!guest && !s.closed) peer.reconnect(); }, RECONNECT_AFTER);
+    });
     peer.on('error', ({ type }) => {
+      if (opened) return; // one visitor failed to connect, or 'disconnected' handles it
       if (type === 'unavailable-id' && retries-- > 0) {
         peer.destroy();
         open();
       } else if (type === 'browser-incompatible') {
         s.fail(NO_BROWSER);
-      } else if (!guest && type !== 'peer-unavailable' && type !== 'webrtc') {
-        s.fail(NO_SERVER); // the two skipped types mean one visitor failed to connect; the room is fine
-      }
+      } else s.fail(NO_SERVER);
     });
   }
 

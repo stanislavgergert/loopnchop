@@ -2,6 +2,7 @@ import { playEvents, setMuted, unlock } from './audio.js';
 import { cleanCode, host, join } from './link.js';
 import { createRenderer } from './render.js';
 import { DT, GAMES_TO_WIN, TABLE, TOSS_TIME, adopt, createMatch, outgoing, parsePacket, rematch, serverOf, tick } from './sim.js';
+import { createTouch, isTouch } from './touch.js';
 
 const PROTOCOL = {
   version: 2, // raise it whenever the packets or the physics change
@@ -27,9 +28,12 @@ let heard = null; // the newest packet: { t, at, p }
 let shownState = null;
 
 const held = new Set();
+const SLIDE = { x: 0.014, y: 0.02 }; // metres of table for each px of thumb
+const spot = { x: 0, y: 0.9 }; // where a thumb aims
 const mouse = { x: innerWidth / 2, y: innerHeight * 0.4, button: 0, tapped: 0 };
 
 function aim() {
+  if (isTouch.matches) return { ...spot };
   const { x, y } = renderer.toTable(mouse.x, mouse.y);
   return { x: Math.max(-TABLE.halfW, Math.min(TABLE.halfW, x)), y: Math.max(0, Math.min(TABLE.halfL, y)) };
 }
@@ -39,8 +43,8 @@ function takeInput() {
   const button = mouse.button || mouse.tapped; // a click shorter than a frame still counts
   mouse.tapped = 0;
   return {
-    mx: on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft'),
-    my: on('KeyS', 'ArrowDown') - on('KeyW', 'ArrowUp'),
+    mx: on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft') + stick.x,
+    my: on('KeyS', 'ArrowDown') - on('KeyW', 'ArrowUp') + stick.y,
     button,
     aim: aim(),
   };
@@ -114,7 +118,7 @@ const LOST = { ...WON, missed: 'You missed it', own: 'Bounced on your own side' 
 function describe({ phase, owner, winner, why, won, points, games }) {
   const me = match.me, won_ = winner === me;
   if (phase === 'over') return [won_ ? 'You win the match' : 'Your friend wins the match', `${games[me]} games to ${games[1 - me]}`];
-  if (phase === 'serve') return owner === me ? ['Your serve', 'Hold a mouse button to load spin, aim, release'] : ['', ''];
+  if (phase === 'serve') return owner === me ? ['Your serve', 'Hold a button to load spin, aim, release'] : ['', ''];
   if (phase === 'rally') return ['', ''];
   if (why === 'let') return ['Let', 'The serve touched the net. Play it again'];
   if (won) return [won_ ? 'You win the game' : 'Your friend wins the game', `${points[me]} to ${points[1 - me]}`];
@@ -144,7 +148,7 @@ function showState() {
 
 function showHome(message) {
   $('start').hidden = $('home').hidden = false;
-  $('wait').hidden = $('hud').hidden = true;
+  $('wait').hidden = $('hud').hidden = $('pad').hidden = true;
   $('status').textContent = message;
   $('host').focus();
 }
@@ -164,7 +168,7 @@ function play(newRole) {
   held.clear();
   renderer.reset();
   $('start').hidden = true;
-  $('hud').hidden = false;
+  $('hud').hidden = $('pad').hidden = false;
   canvas.focus();
 }
 
@@ -257,12 +261,20 @@ addEventListener('keydown', (e) => {
 addEventListener('keyup', (e) => held.delete(e.code));
 addEventListener('blur', release);
 addEventListener('mousemove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; });
-addEventListener('pointerdown', unlock);
+for (const type of ['pointerdown', 'pointerup']) addEventListener(type, unlock); // a touch counts only when it ends
 const BUTTONS = { 0: 1, 2: -1 }; // left loads topspin, right loads backspin
-canvas.addEventListener('mousedown', (e) => {
-  if (role && !mouse.button && BUTTONS[e.button]) mouse.button = mouse.tapped = BUTTONS[e.button];
+const press = (button) => { if (role && !mouse.button && button) mouse.button = mouse.tapped = button; };
+const lift = (button) => { if (mouse.button === button) mouse.button = 0; };
+canvas.addEventListener('mousedown', (e) => press(BUTTONS[e.button]));
+addEventListener('mouseup', (e) => lift(BUTTONS[e.button]));
+const stick = createTouch($('pad'), {
+  onSlide(dx, dy) {
+    spot.x = Math.max(-TABLE.halfW, Math.min(TABLE.halfW, spot.x + dx * SLIDE.x));
+    spot.y = Math.max(0, Math.min(TABLE.halfL, spot.y - dy * SLIDE.y));
+  },
+  onButton: (name, down) => (down ? press : lift)(Number(name)),
 });
-addEventListener('mouseup', (e) => { if (mouse.button === BUTTONS[e.button]) mouse.button = 0; });
+$('pad-menu').addEventListener('click', () => menu.showModal());
 addEventListener('contextmenu', (e) => { if (role) e.preventDefault(); });
 addEventListener('hashchange', readInvite);
 addEventListener('pagehide', () => link?.close());
